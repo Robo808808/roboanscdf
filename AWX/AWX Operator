@@ -1,0 +1,79 @@
+1. AWX Operator on Tanzu
+
+kubectl config current-context
+kubectl get storageclass
+kubectl get crd awxs.awx.ansible.com
+
+2. create a working directory and apply the Operator.
+mkdir awx-poc-operator
+cd awx-poc-operator
+
+cat > kustomization.yaml <<'EOF'
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: awx-poc
+resources:
+  - github.com/ansible/awx-operator/config/default?ref=2.19.1
+images:
+  - name: quay.io/ansible/awx-operator
+    newTag: "2.19.1"
+EOF
+
+kubectl apply -k .
+kubectl -n awx-poc rollout status \
+  deployment/awx-operator-controller-manager --timeout=300s
+
+3. Create an AWX instance with an internal service.
+cat > awx-poc.yaml <<'EOF'
+apiVersion: awx.ansible.com/v1beta1
+kind: AWX
+metadata:
+  name: awx-poc
+  namespace: awx-poc
+spec:
+  service_type: ClusterIP
+EOF
+
+kubectl apply -f awx-poc.yaml
+kubectl -n awx-poc get pods,pvc,svc -w
+
+4. Retrieve the password in a private terminal and start a local port-forward. The username is admin.
+kubectl -n awx-poc get secret awx-poc-admin-password \
+  -o jsonpath='{.data.password}' | base64 --decode
+echo
+
+kubectl -n awx-poc port-forward svc/awx-poc-service 8080:80
+
+OR
+
+2. Rootless Podman on RHEL
+podman info --format '{{.Host.Security.Rootless}}'
+systemctl --user start podman.socket
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
+
+# Verify the CLI reaches Podman through the rootless socket.
+docker info
+docker compose version
+
+git clone --branch 24.6.1 --depth 1 \
+  https://github.com/ansible/awx.git awx-poc-podman
+cd awx-poc-podman
+
+sed -n '1,240p' tools/docker-compose/README.md
+
+Use the README in that checkout for the exact prerequisites and Make targets.
+The upstream development workflow is to build the image and then start Compose.
+If the Makefile calls docker-compose, provide that command through your approved Compose installation.
+Check the generated port bindings and keep them loopback-only or restrict access with the lab VM firewall before entering any credentials.
+
+make docker-compose-build
+make docker-compose COMPOSE_UP_OPTS=-d
+
+podman ps --format '{{.Names}}\t{{.Ports}}'
+
+make docker-compose-build
+make docker-compose COMPOSE_UP_OPTS=-d
+
+podman ps --format '{{.Names}}\t{{.Ports}}'
+
+podman exec -it <awx-application-container> awx-manage createsuperuser
